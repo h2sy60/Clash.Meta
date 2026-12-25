@@ -496,6 +496,17 @@ func ReCreateMixed(port int, tunnel C.Tunnel) {
 }
 
 func ReCreateTun(tunConf LC.Tun, tunnel C.Tunnel) {
+	reCreateTun(tunConf, tunnel, false)
+}
+
+// ForceReCreateTun rebuilds the TUN listener even when the config is
+// unchanged (wake-from-sleep / network-switch recovery, where the
+// Wintun adapter or routes may be stale).
+func ForceReCreateTun(tunConf LC.Tun, tunnel C.Tunnel) {
+	reCreateTun(tunConf, tunnel, true)
+}
+
+func reCreateTun(tunConf LC.Tun, tunnel C.Tunnel, force bool) {
 	tunConf.Sort()
 
 	tunMux.Lock()
@@ -512,7 +523,7 @@ func ReCreateTun(tunConf LC.Tun, tunnel C.Tunnel) {
 		}
 	}()
 
-	if tunLister != nil && tunConf.Equal(LastTunConf) {
+	if !force && tunLister != nil && tunConf.Equal(LastTunConf) {
 		tunLister.OnReload()
 		return
 	}
