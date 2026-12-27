@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -146,6 +147,11 @@ func (pp *proxySetProvider) Name() string {
 
 func (pp *proxySetProvider) Update() error {
 	_, _, err := pp.Fetcher.Update()
+	return err
+}
+
+func (pp *proxySetProvider) UpdateContext(ctx context.Context) error {
+	_, _, err := pp.Fetcher.UpdateContext(ctx)
 	return err
 }
 

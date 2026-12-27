@@ -72,6 +72,15 @@ type Provider interface {
 	Update() error
 }
 
+// ContextUpdater is implemented by providers whose update can be
+// cancelled in flight (the fetcher-backed proxy/rule providers). It is
+// a separate interface so existing Provider implementations keep
+// compiling; callers that need shutdown cancellation type-assert for
+// it and fall back to Update.
+type ContextUpdater interface {
+	UpdateContext(ctx context.Context) error
+}
+
 // ProxyProvider interface
 type ProxyProvider interface {
 	Provider

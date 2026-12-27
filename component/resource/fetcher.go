@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/metacubex/mihomo/common/contextutils"
 	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/component/slowdown"
 	P "github.com/metacubex/mihomo/constant/provider"
@@ -58,7 +59,7 @@ func (f *Fetcher[V]) Initial() (V, error) {
 		// local file exists, use it first
 		buf, err := os.ReadFile(f.vehicle.Path())
 		modTime := stat.ModTime()
-		contents, _, err := f.loadBuf(buf, utils.MakeHash(buf), false)
+		contents, _, err := f.loadBuf(context.Background(), buf, utils.MakeHash(buf), false)
 		f.updatedAt = modTime // reset updatedAt to file's modTime
 
 		if err == nil {
@@ -80,7 +81,7 @@ func (f *Fetcher[V]) Initial() (V, error) {
 			if stat, sErr := file.Stat(); sErr == nil {
 				modTime = stat.ModTime()
 			}
-			contents, _, err := f.loadBuf(buf, utils.MakeHash(buf), true)
+			contents, _, err := f.loadBuf(context.Background(), buf, utils.MakeHash(buf), true)
 			f.updatedAt = modTime // reset updatedAt to file's modTime
 
 			if err == nil {
@@ -114,21 +115,47 @@ func (f *Fetcher[V]) Initial() (V, error) {
 }
 
 func (f *Fetcher[V]) Update() (V, bool, error) {
-	buf, hash, err := f.vehicle.Read(f.ctx, f.hash)
+	return f.UpdateContext(context.Background())
+}
+
+// UpdateContext is Update with caller cancellation (core shutdown):
+// the download aborts when ctx or the fetcher's own lifetime ends, and
+// a cancellation that lands after the download still stops the file
+// write and the onUpdate swap. A cancelled update is not a failed
+// attempt, so it does not feed the pull-loop backoff.
+func (f *Fetcher[V]) UpdateContext(ctx context.Context) (V, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	merged, cancel := context.WithCancel(ctx)
+	stop := contextutils.AfterFunc(f.ctx, cancel)
+	defer stop()
+	defer cancel()
+
+	buf, hash, err := f.vehicle.Read(merged, f.hash)
 	if err != nil {
-		f.backoff.AddAttempt() // add a failed attempt to backoff
+		if merged.Err() == nil {
+			f.backoff.AddAttempt() // add a failed attempt to backoff
+		}
 		return lo.Empty[V](), false, err
 	}
-	return f.loadBuf(buf, hash, f.vehicle.Type() != P.File)
+	if err := merged.Err(); err != nil {
+		return lo.Empty[V](), false, err
+	}
+	return f.loadBuf(merged, buf, hash, f.vehicle.Type() != P.File)
 }
 
 func (f *Fetcher[V]) SideUpdate(buf []byte) (V, bool, error) {
-	return f.loadBuf(buf, utils.MakeHash(buf), true)
+	return f.loadBuf(context.Background(), buf, utils.MakeHash(buf), true)
 }
 
-func (f *Fetcher[V]) loadBuf(buf []byte, hash utils.HashType, updateFile bool) (V, bool, error) {
+func (f *Fetcher[V]) loadBuf(ctx context.Context, buf []byte, hash utils.HashType, updateFile bool) (V, bool, error) {
 	f.loadBufMutex.Lock()
 	defer f.loadBufMutex.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return lo.Empty[V](), false, err
+	}
 
 	now := time.Now()
 	if f.hash.Equal(hash) {
@@ -151,6 +178,11 @@ func (f *Fetcher[V]) loadBuf(buf []byte, hash utils.HashType, updateFile bool) (
 	}
 	f.backoff.Reset() // no error, reset backoff
 
+	// Last check before the write/swap: parsing a large payload can
+	// outlive the caller's session even when the download did not.
+	if err := ctx.Err(); err != nil {
+		return lo.Empty[V](), false, err
+	}
 	if updateFile {
 		if err = f.vehicle.Write(buf); err != nil {
 			return lo.Empty[V](), false, err

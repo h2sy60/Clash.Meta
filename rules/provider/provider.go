@@ -2,6 +2,7 @@ package provider
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -101,6 +102,11 @@ func (rp *ruleSetProvider) Initial() error {
 
 func (rp *ruleSetProvider) Update() error {
 	_, _, err := rp.Fetcher.Update()
+	return err
+}
+
+func (rp *ruleSetProvider) UpdateContext(ctx context.Context) error {
+	_, _, err := rp.Fetcher.UpdateContext(ctx)
 	return err
 }
 
